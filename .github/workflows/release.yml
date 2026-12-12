@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       litert_version:
-        description: 'LiteRT-LM C API shared library prebuilts'
+        description: 'Upstream LiteRT-LM release tag to mirror (also used as this repo release tag)'
         required: true
-        default: 'v0.19.1'
+        default: 'v0.20.1'
+      c_api_version:
+        description: 'C API version in the upstream asset name (litert_lm_c_api-<version>.zip)'
+        required: true
+        default: '1.1.0'
 
 permissions:
   contents: write
@@ -14,14 +18,28 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      LITERT_VERSION: ${{ github.event.inputs.litert_version }}
+      C_API_VERSION: ${{ github.event.inputs.c_api_version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Download LiteRT-LM zip
         run: |
-          wget https://github.com/google-ai-edge/LiteRT-LM/releases/download/${{ github.event.inputs.litert_version }}/litert_lm_c_api-1.0.0.zip
-          unzip -q litert_lm_c_api-1.0.0.zip
+          set -euo pipefail
+          ASSET="litert_lm_c_api-${C_API_VERSION}.zip"
+          wget -nv "https://github.com/google-ai-edge/LiteRT-LM/releases/download/${LITERT_VERSION}/${ASSET}"
+          unzip -q "${ASSET}"
+
+      - name: Verify C API version of the download
+        run: |
+          set -euo pipefail
+          # include/engine.h defines LITERT_LM_C_API_VERSION_{MAJOR,MINOR,PATCH}
+          get() { sed -n "s/^#define LITERT_LM_C_API_VERSION_$1 \([0-9]*\).*/\1/p" include/engine.h; }
+          FOUND="$(get MAJOR).$(get MINOR).$(get PATCH)"
+          echo "Header C API version: ${FOUND} (expected ${C_API_VERSION})"
+          test "${FOUND}" = "${C_API_VERSION}"
 
       - name: Debug - List extracted files
         run: |
@@ -79,9 +97,10 @@ jobs:
           find . -maxdepth 1 -type f \( -name "*.so" -o -name "*.dylib" -o -name "*.dll" -o -name "*.lib" -o -name "checksums.json" \) -exec ls -lh {} \;
 
       - name: Create release and upload files
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.litert_version }}
+          name: ${{ github.event.inputs.litert_version }} (C API ${{ github.event.inputs.c_api_version }})
           files: |
             linux_arm64_liblitert-lm.so
             linux_x86_64_liblitert-lm.so
